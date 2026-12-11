@@ -1,0 +1,2 @@
+*/10 * * * * /srv/iot/iot/bin/python /srv/iot/collector/collector.py >> /srv/iot/logs/collector.log 2>&1
+5 * * * * /srv/iot/iot/bin/python /srv/iot/collector/train.py >> /srv/iot/logs/train.log 2>&1

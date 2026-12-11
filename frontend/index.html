@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>서울 인구 예측, 믿어도 될까요?</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link href="https://fonts.googleapis.com/css2?family=Jua&family=Gowun+Dodum&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#4a3228;--sky:#cdeefa;--cream:#fffdf5;--pink:#ffb7c5}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);font-family:"Gowun Dodum",sans-serif;background:var(--sky) radial-gradient(#fff 3px,transparent 4px) 0 0/36px 36px}
+main{max-width:760px;margin:auto;padding:20px;text-align:center}
+#alerts{background:#ffe08a;border-radius:16px;padding:10px;white-space:pre-line;text-align:left}
+#top{font-size:1.2rem;font-weight:400;margin:22px 0 0}
+h1,h2,#verdict,button{font-family:"Jua",sans-serif;font-weight:400}
+h1{font-size:2rem;margin:8px 0 20px;word-break:keep-all}
+#sign,#map,.chart{border:3px solid var(--ink);box-shadow:5px 6px 0 var(--ink)}
+#sign{background:var(--cream);border-radius:40px;padding:20px}
+#buddy{width:150px;animation:bob 2.4s ease-in-out infinite}
+@keyframes bob{50%{transform:translateY(-8px)}}
+@media(prefers-reduced-motion:reduce){#buddy{animation:none}}
+#verdict{font-size:1.5rem;margin:8px 0;word-break:keep-all}
+#list{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin:24px 0}
+button{cursor:pointer;color:var(--ink);background:var(--cream);border:3px solid var(--ink);border-radius:99px;padding:8px 14px}
+button i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:6px}
+button[aria-pressed=true]{background:var(--pink)}
+#map{height:340px;border-radius:30px}
+.chart{background:var(--cream);border-radius:30px;padding:14px;margin:24px 0;height:250px}
+#score{display:flex;gap:16px}
+#score div{flex:1;background:var(--cream);border:3px solid var(--ink);border-radius:30px;box-shadow:5px 6px 0 var(--ink);padding:16px}
+#score b{display:block;font:2.6rem "Jua",sans-serif}
+table{width:100%;border-collapse:collapse;background:var(--cream);font-size:.9rem}
+th,td{padding:8px 4px;border-bottom:2px dashed var(--sky)}
+tbody tr{cursor:pointer}
+body{background:#fff}:root{--cream:#eef4fb}table{border:3px solid var(--ink)}th{background:#ffdbe4}th,td{border-bottom:1px solid #b7c9dc}tbody tr:nth-child(even){background:#fff}small{color:#55443c}
+</style></head><body><main>
+<h1>서울 인구 예측, 믿어도 될까요?</h1>
+<p>서울시의 1~2시간 전 예측을 실제 추정값과 비교하고, 머신러닝으로 보정해 검증합니다.</p>
+<div id="score"><div>서울시 예측 오차<b id="e1">-</b></div><div>보정 후 오차<b id="e2">-</b></div></div>
+<p id="summary">검증 결과를 불러오는 중이에요</p>
+<table><thead><tr><th>장소 (누르면 그래프)</th><th>전체 서울시 오차</th><th>시험 구간: 서울시</th><th>시험 구간: 보정</th></tr></thead><tbody id="rows"></tbody></table>
+<h2 id="vtitle"></h2>
+<div class="chart"><canvas id="verify"></canvas></div>
+<p id="next"></p>
+<h2>지금 현장 상황</h2>
+<section id="sign" aria-live="polite">
+<svg id="buddy" viewBox="0 0 160 160" role="img" aria-label="까치 캐릭터 깍이">
+<g stroke="#4a3228" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+<path d="M112 112l40 6-10 14-34-6z" fill="#3b5ba9"/>
+<path d="M64 140v12l-10 4m10-4l8 4M96 140v12l-8 4m8-4l10 4" fill="none"/>
+<ellipse cx="80" cy="82" rx="54" ry="60" fill="#2f3a5f"/>
+<ellipse cx="80" cy="112" rx="34" ry="29" fill="#fff"/>
+<path d="M30 80Q2 70 8 48q8 8 14 6-2 10 16 12z" fill="#3b5ba9"/>
+<path d="M130 86q20 12 14 36-8-8-16-6z" fill="#3b5ba9"/>
+<circle cx="60" cy="62" r="19" fill="#fff"/><circle cx="100" cy="62" r="19" fill="#fff"/>
+<path d="M74 22Q66 4 52 8M80 22q2-18 18-18" fill="none"/>
+<path id="eyes" fill="none" stroke-width="6"/>
+<path d="M66 78q14-8 28 0l-14 15z" fill="#ffc53d"/>
+<path id="mouth" fill="none" stroke-width="3"/>
+<path id="body" d="M36 96q44 22 88 0l-3 14q-41 20-82 0zM100 111l6 25 14-5-8-23z" fill="#ddd"/>
+</g>
+<g fill="#ff8fa3" opacity=".85"><circle cx="43" cy="82" r="7"/><circle cx="117" cy="82" r="7"/></g>
+<text id="mark" x="132" y="36" font-size="26" text-anchor="middle"></text></svg>
+<p><b>까치 알리미 깍이</b></p>
+<p id="verdict">잠시만 기다려 주세요</p><p id="detail"></p><p id="weather"></p><p id="alerts" hidden></p></section>
+<h2 id="top"></h2>
+<div id="list"></div>
+<div id="map"></div>
+<div class="chart"><canvas id="chart"></canvas></div>
+<small>출처: 서울 열린데이터광장 실시간 인구데이터. 통신 신호 기반 추정치라 실제와 다를 수 있습니다.</small>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+const color={"여유":"#4fbf8b","보통":"#4fbf8b","약간 붐빔":"#ffc53d","붐빔":"#ff6b6b"};
+const body={"여유":"#b8ebc9","보통":"#d6efb0","약간 붐빔":"#ffe08a","붐빔":"#ffb0a6"};
+const face={ok:["M53 64q7-10 14 0M93 64q7-10 14 0","M73 81q7 5 14 0","✨"],
+ mid:["M60 60v5M100 60v5","M72 82h16",""],busy:["M53 55l13 7-13 7M107 55l-13 7 13 7","M73 84q4-5 7 0t7 0","💦"],
+ sleep:["M52 63h16M92 63h16","M76 82h8","💤"]};
+function mood(p){
+  const k=!p||p.stale?"sleep":p.level==="붐빔"?"busy":p.level==="약간 붐빔"?"mid":"ok";
+  $("eyes").setAttribute("d",face[k][0]);$("mouth").setAttribute("d",face[k][1]);
+  $("mark").textContent=face[k][2];
+  $("body").setAttribute("fill",k==="sleep"?"#ddd":body[p.level]);
+}
+const $=id=>document.getElementById(id);
+let data=[],picked,chart,map,layer;
+try{
+  map=L.map("map").setView([37.545,126.99],12);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{attribution:"© OpenStreetMap"}).addTo(map);
+  layer=L.layerGroup().addTo(map);
+}catch(e){$("map").textContent="지도를 불러오지 못했습니다."}
+
+function show(){
+  const p=data.find(x=>x.name===picked)||data[0];
+  picked=p.name;
+  mood(p);
+  $("verdict").textContent=p.stale?`${p.name}의 최신 소식을 기다리고 있어요`
+    :p.best?`${p.name}, ${p.best.time.slice(11,16)}쯤 방문하시면 더 한적해요`
+    :p.level==="붐빔"||p.level==="약간 붐빔"?`${p.name}, 당분간 붐빌 것으로 보여요`:`${p.name}, 지금 방문하셔도 좋아요`;
+  $("detail").textContent=`현재 혼잡도는 '${p.level}', 약 ${p.people.toLocaleString()}명이 계세요. (${p.time} 기준)`;
+  const e=p.env;
+  $("weather").textContent=e?[`나들이 점수 ${p.score}점`,e.temp!=null&&`기온 ${e.temp}℃`,e.rain&&`강수 ${e.rain}`,
+    e.pm10&&`미세먼지 ${e.pm10}`,e.pm25&&`초미세먼지 ${e.pm25}`,e.bikes!=null&&`주변 따릉이 ${e.bikes}대`].filter(Boolean).join(" | "):"날씨 정보를 준비하고 있어요";
+  $("alerts").hidden=!p.alerts.length;
+  $("alerts").textContent="⚠️ 안전 안내\n"+p.alerts.join("\n").replaceAll("|",", ");
+  const best=data.filter(x=>x.score!=null&&!x.stale&&!x.alerts.length).sort((a,b)=>b.score-a.score)[0];
+  $("top").textContent=best?`🌟 지금 추천드리는 곳은 ${best.name}이에요 (${best.score}점)`:"";
+  $("list").replaceChildren(...data.map(x=>{
+    const b=document.createElement("button");
+    const dot=document.createElement("i");dot.style.background=color[x.level];
+    b.append(dot,`${x.name} ${x.level}`);
+    b.setAttribute("aria-pressed",x.name===picked);
+    b.onclick=()=>{picked=x.name;show()};
+    return b;
+  }));
+  if(layer){
+    layer.clearLayers();
+    data.forEach(x=>L.circleMarker([x.lat,x.lng],{radius:x.name===picked?16:10,color:color[x.level],fillOpacity:.8})
+      .bindTooltip(x.name).on("click",()=>{picked=x.name;show()}).addTo(layer));
+  }
+  if(window.Chart){
+    chart?.destroy();
+    chart=new Chart($("chart"),{type:"line",data:{labels:p.forecast.map(f=>f.time.slice(11,16)),
+      datasets:[{label:"서울시 예측 인구 (앞으로 6시간)",data:p.forecast.map(f=>f.people),borderColor:"#ff7f96",backgroundColor:"#ffb7c5",tension:.4,pointRadius:5}]},
+      options:{maintainAspectRatio:false,animation:false}});
+  }
+}
+async function load(){
+  try{
+    const res=await fetch("/api/places");
+    if(!res.ok)throw new Error();
+    data=await res.json();
+    if(data.length)show();else $("verdict").textContent="아직 모은 데이터가 없어요";
+  }catch(e){
+    mood();
+    $("verdict").textContent="데이터를 불러오지 못했어요";
+    $("detail").textContent="1분 뒤에 다시 시도할게요.";
+  }
+}
+let rep,chosen,vchart;
+const pct=v=>v==null?"-":v+"%";
+function verify(){
+  const m=rep.ml,a=rep.areas.find(x=>x.name===chosen)||rep.areas[0];
+  $("e1").textContent=pct(m.ready?m.seoul:rep.seoul);
+  $("e2").textContent=m.ready?pct(m.mine):"준비 중";
+  const diff=m.ready?+(m.seoul-m.mine).toFixed(1):0;
+  $("summary").textContent=(m.ready
+    ?`학습 ${m.train}건, 시험 ${m.test}건으로 비교했어요. `+(diff>0?`보정 후 오차가 ${diff}%p 줄었어요.`:"이번에는 보정이 서울시 예측보다 낫지 않았어요.")
+    :`지금까지 ${rep.n}건을 검증했어요. 데이터가 더 쌓이면 보정 결과를 공개할게요.`)+` (${rep.from||"-"}부터, ${rep.updated} 갱신)`;
+  if(!a)return;
+  chosen=a.name;
+  $("rows").replaceChildren(...rep.areas.map(x=>{
+    const tr=document.createElement("tr");
+    [x.name,pct(x.seoul),pct(x.test_seoul),pct(x.test_mine)].forEach(v=>tr.insertCell().textContent=v);
+    tr.onclick=()=>{chosen=x.name;verify()};
+    return tr;
+  }));
+  $("vtitle").textContent=`${a.name}: 예측과 실제 비교`;
+  $("next").textContent=a.next.length?"앞으로의 예측: "+a.next.map(f=>`${f.time} 서울시 ${f.seoul.toLocaleString()}명, 보정 ${f.mine.toLocaleString()}명`).join(" / "):"";
+  if(window.Chart){
+    vchart?.destroy();
+    const line=(label,key,c,dash=[])=>({label,data:a.series.map(r=>r[key]),borderColor:c,backgroundColor:c,borderDash:dash});
+    vchart=new Chart($("verify"),{type:"line",data:{labels:a.series.map(r=>r.time),datasets:[
+      line("실제 추정","real","#4a3228"),line("서울시 예측","seoul","#ff7f96",[6,4]),line("머신러닝 보정","mine","#3b82c4")]},
+      options:{maintainAspectRatio:false,animation:false}});
+  }
+}
+async function loadReport(){
+  try{
+    const r=await(await fetch("/api/report")).json();
+    if(r.areas){rep=r;verify()}else $("summary").textContent="첫 검증을 준비하고 있어요";
+  }catch(e){$("summary").textContent="검증 결과를 불러오지 못했어요"}
+}
+load();loadReport();setInterval(load,60000);setInterval(loadReport,600000);
+</script></body></html>
+

@@ -1,0 +1,35 @@
+==========================
+SERVER
+==========================
+iot
+
+OS
+Description:	Ubuntu 24.04.5 LTS
+
+IP
+10.0.1.7 
+
+MEMORY
+               total        used        free      shared  buff/cache   available
+Mem:           7.8Gi       881Mi       3.2Gi       1.0Mi       4.0Gi       6.9Gi
+Swap:             0B          0B          0B
+
+DISK
+Filesystem      Size  Used Avail Use% Mounted on
+tmpfs           795M 1016K  794M   1% /run
+/dev/vda2        30G  5.9G   23G  21% /
+tmpfs           3.9G     0  3.9G   0% /dev/shm
+tmpfs           5.0M     0  5.0M   0% /run/lock
+tmpfs           795M  8.0K  795M   1% /run/user/0
+
+NODE
+v22.24.0
+
+NPM
+10.9.9
+
+PYTHON
+Python 3.12.3
+
+MYSQL
+active

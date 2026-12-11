@@ -1,0 +1,8 @@
+.env
+iot/
+data/
+logs/
+backup/
+__pycache__/
+*.pem
+update.sh

@@ -1,0 +1,11 @@
+[Unit]
+Description=IoT web
+After=network.target
+
+[Service]
+WorkingDirectory=/srv/iot/backend
+ExecStart=/srv/iot/iot/bin/uvicorn main:app --host 0.0.0.0 --port 80
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
