@@ -79,6 +79,38 @@ def main():
                         "mine": round(r["mine"]) if "mine" in r else None} for r in d[-24:]],
             "next": [{"time": f"{r['target']:%H:%M}", "seoul": round(r["pred"]),
                       "mine": round(corrected(final, r))} for r in future] if final else []})
+    import csv
+    ok = rep["ml"]["ready"]
+    ids = {id(r): "test" for r in test}
+    ids.update({id(r): "train" for r in train})
+    with open(BASE / "data" / "pairs.csv", "w", newline="", encoding="utf-8-sig") as fh:
+        w = csv.writer(fh)
+        w.writerow(["area", "base_time", "target_time", "lead_min", "actual", "seoul", "mine", "split",
+                    "hour", "weekday", "last_log_err", "now_log_ratio", "log_ratio"])
+        for r in done:
+            x = features(r, done, areas)
+            w.writerow([r["area"], f"{r['base']:%Y-%m-%d %H:%M}", f"{r['target']:%Y-%m-%d %H:%M}",
+                        int((r["target"] - r["base"]).total_seconds() // 60), r["real"], r["pred"],
+                        round(r["mine"]) if "mine" in r else "", ids.get(id(r), "gap") if ok else "unsplit",
+                        r["target"].hour, x[2], round(x[3], 4), round(x[4], 4),
+                        round(math.log(r["real"] / r["pred"]), 4)])
+    if ok:
+        t = [r for r in test if "mine" in r]
+        ss = [r["pred"] - r["real"] for r in t]
+        sm = [r["mine"] - r["real"] for r in t]
+        mae = lambda e: round(sum(abs(v) for v in e) / len(e), 1)
+        rmse = lambda e: round(math.sqrt(sum(v * v for v in e) / len(e)), 1)
+        imp = final.feature_importances_
+        names = ["시간(sin)", "시간(cos)", "요일", "직전 오차", "현재/예측 비율"]
+        rep["ml"].update(mae_seoul=mae(ss), mae_mine=mae(sm), rmse_seoul=rmse(ss), rmse_mine=rmse(sm),
+            importance=[{"name": n, "value": round(float(v), 3)} for n, v in zip(names, imp)]
+                       + [{"name": "장소", "value": round(float(sum(imp[5:])), 3)}])
+        hist = BASE / "data" / "history.json"
+        h = json.loads(hist.read_text()) if hist.exists() else []
+        h.append({"time": rep["updated"], "n": rep["n"], "train": len(train), "test": len(test),
+                  "seoul_pct": rep["ml"]["seoul"], "mine_pct": rep["ml"]["mine"],
+                  "mae_seoul": mae(ss), "mae_mine": mae(sm), "rmse_seoul": rmse(ss), "rmse_mine": rmse(sm)})
+        hist.write_text(json.dumps(h[-300:], ensure_ascii=False))
     out = BASE / "data" / "report.json"
     out.with_suffix(".tmp").write_text(json.dumps(rep, ensure_ascii=False))
     out.with_suffix(".tmp").replace(out)

@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI 모델 진단 대시보드 | 서울 인구 예측</title>
+<link href="https://fonts.googleapis.com/css2?family=Jua&family=Gowun+Dodum&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#4a3228;--cream:#eef4fb;--pink:#ffb7c5}
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:var(--ink);font-family:"Gowun Dodum",sans-serif}
+main{max-width:1000px;margin:auto;padding:20px}
+h1,h2,button,.tab{font-family:"Jua",sans-serif;font-weight:400}
+h1{font-size:1.8rem;margin:6px 0}h2{font-size:1.2rem;margin:22px 0 8px}
+a{color:#3b82c4}
+nav{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+.tab{cursor:pointer;background:#fff;border:3px solid var(--ink);border-radius:99px;padding:6px 14px;color:var(--ink)}
+.tab[aria-selected=true]{background:var(--pink)}
+section{display:none}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.card{background:var(--cream);border:2px solid var(--ink);border-radius:16px;padding:10px}
+.card b{display:block;font:1.4rem Jua,sans-serif}
+.box{background:var(--cream);border:2px solid var(--ink);border-radius:16px;padding:10px;height:280px;margin-bottom:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}.grid .box{height:200px}
+table{border-collapse:collapse;font-size:.85rem;width:100%}
+td,th{border:1px solid #b7c9dc;padding:4px 6px;text-align:center}
+.scroll{overflow-x:auto;margin-bottom:12px}
+.note{color:#7a665c}
+select,button.act{font:inherit;border:2px solid var(--ink);border-radius:10px;padding:4px 8px;background:#fff;color:var(--ink)}
+@media print{nav,.noprint{display:none}section{display:block!important;break-inside:avoid}}
+</style></head><body><main>
+<p class="noprint"><a href="/">← 시민용 화면</a></p>
+<h1>AI 모델 진단 대시보드</h1>
+<p>서울시 실시간 인구 예측 모델의 문제점과 개선 방향을 판단하기 위한 자료입니다. <span id="gen" class="note"></span></p>
+<nav role="tablist"></nav>
+
+<section><h2>01. 데이터 현황</h2><div class="cards" id="cards"></div>
+<h2>날짜별 누적 수집량</h2><div class="box"><canvas id="c0"></canvas></div>
+<h2>장소별 수집 건수와 결측률 (10분 수집 기준)</h2><div class="box"><canvas id="c1"></canvas></div>
+<h2>요일·시간대별 수집 분포</h2><div class="scroll" id="h0"></div>
+<p class="note">중복은 장소·시각을 기본키로 막아 0건입니다.</p></section>
+
+<section><h2>02. 예측 비교</h2><p>장소 <select id="area"></select></p>
+<div class="box"><canvas id="c2"></canvas></div>
+<h2>실제값 대비 예측값 산점도</h2><div class="box"><canvas id="c3"></canvas></div>
+<p class="note">점이 대각선(y=x)에 가까울수록 정확합니다. 보정값은 시험 구간만 표시합니다.</p></section>
+
+<section><h2>03. 오차 분석</h2><div class="cards" id="ecards"></div>
+<h2>시간대별 평균 오차(%)</h2><div class="box"><canvas id="c4"></canvas></div>
+<h2>장소·시간대별 서울시 오차(%)</h2><div class="scroll" id="h1"></div>
+<h2>오차 분포 (예측-실제, %)</h2><div class="box"><canvas id="c5"></canvas></div>
+<h2>날짜별 평균 부호 오차(%)</h2><div class="box"><canvas id="c6"></canvas></div></section>
+
+<section><h2>04. 변수 분석</h2><h2>변수 상관관계</h2><div class="scroll" id="h2"></div>
+<h2>변수 중요도</h2><div class="box"><canvas id="c7"></canvas></div>
+<h2>변수 분포</h2><div class="grid"><div class="box"><canvas id="d0"></canvas></div><div class="box"><canvas id="d1"></canvas></div><div class="box"><canvas id="d2"></canvas></div><div class="box"><canvas id="d3"></canvas></div></div>
+<h2>추가 수집 후보</h2><div class="scroll" id="cand"></div></section>
+
+<section><h2>05. 모델 진단</h2><div id="mdesc"></div><div class="scroll" id="mtab"></div>
+<h2>성능 변화 (학습할 때마다 기록)</h2><div class="box"><canvas id="c8"></canvas></div></section>
+
+<section><h2>06. 전문가 자료실</h2><div class="scroll" id="files"></div>
+<p class="noprint"><button class="act" onclick="printAll()">분석 보고서 인쇄 / PDF 저장</button></p></section>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),C={real:"#4a3228",seoul:"#ff7f96",ml:"#3b82c4"},charts={};
+const NAMES=["01 데이터 현황","02 예측 비교","03 오차 분석","04 변수 분석","05 모델 진단","06 전문가 자료실"];
+let A,cur=0;
+const pct=v=>v==null?"-":v+"%";
+function chart(id,type,labels,sets,opt={}){
+  charts[id]?.destroy();
+  charts[id]=new Chart($(id),{type,data:{labels,datasets:sets},options:{maintainAspectRatio:false,animation:false,...opt}});
+}
+const ds=(label,data,c,x={})=>({label,data,borderColor:c,backgroundColor:c,...x});
+function heat(el,rows,cols,m,fmt=v=>v){
+  const flat=m.flat().filter(v=>v!=null),max=Math.max(...flat,1e-9);
+  const t=document.createElement("table");
+  t.innerHTML="<tr><th></th>"+cols.map(c=>`<th>${c}</th>`).join("")+"</tr>";
+  rows.forEach((r,i)=>{
+    const tr=t.insertRow();tr.insertCell().textContent=r;
+    m[i].forEach(v=>{const td=tr.insertCell();td.textContent=v==null?"":fmt(v);
+      td.style.background=v==null?"#f4f4f4":`rgba(59,130,196,${Math.min(Math.abs(v)/max,1)*.8})`});
+  });
+  $(el).replaceChildren(t);
+}
+function table(el,head,rows){
+  const t=document.createElement("table");
+  t.innerHTML="<tr>"+head.map(h=>`<th>${h}</th>`).join("")+"</tr>";
+  rows.forEach(r=>{const tr=t.insertRow();r.forEach(v=>{const td=tr.insertCell();if(v instanceof Node)td.append(v);else td.textContent=v??"-"})});
+  $(el).replaceChildren(t);
+}
+const wait=(id,msg)=>{$(id).replaceChildren(Object.assign(document.createElement("p"),{className:"note",textContent:msg}))};
+const empty=(id,msg)=>{const c=$(id);c.style.display="none";const b=c.parentNode;if(!b.querySelector(".note"))b.append(Object.assign(document.createElement("p"),{className:"note",textContent:msg}))};
+const need="검증 데이터가 쌓이면 표시됩니다. (예측한 시각이 지나야 비교할 수 있어요)";
+
+const tabs=[
+()=>{const d=A.data;
+  $("cards").replaceChildren(...[["총 수집 건수",d.total.toLocaleString()],["수집 기간",`${d.first.slice(5)} ~ ${d.last.slice(5)}`],["수집 일수",d.days+"일"],
+    ["서울시 예측 건수",d.forecast.toLocaleString()],["날씨·안전 건수",d.env.toLocaleString()],["검증 비교 건수",d.pairs.toLocaleString()],
+    ["인구 0 값",d.zero],["중복",d.dups]].map(([k,v])=>{const e=document.createElement("div");e.className="card";e.append(k,Object.assign(document.createElement("b"),{textContent:v}));return e}));
+  chart("c0","line",d.daily.labels,[ds("누적 건수",d.daily.cum,C.real)]);
+  chart("c1","bar",d.areas.map(a=>a.name),[ds("수집 건수",d.areas.map(a=>a.n),C.ml,{yAxisID:"y"}),ds("결측률(%)",d.areas.map(a=>a.missing),C.seoul,{yAxisID:"y1"})],
+    {scales:{y:{position:"left"},y1:{position:"right",grid:{drawOnChartArea:false}}}});
+  heat("h0",["월","화","수","목","금","토","일"],[...Array(24).keys()],d.heat);
+},
+()=>{const names=Object.keys(A.compare||{});
+  if(!names.length){["c2","c3"].forEach(i=>empty(i,need));return}
+  $("area").replaceChildren(...names.map(n=>new Option(n,n)));
+  const draw=()=>{const r=A.compare[$("area").value];
+    chart("c2","line",r.map(x=>x[0]),[ds("실제 추정",r.map(x=>x[1]),C.real),ds("서울시 예측",r.map(x=>x[2]),C.seoul,{borderDash:[6,4]}),ds("ML 보정",r.map(x=>x[3]),C.ml)]);
+    chart("c3","scatter",null,[ds("서울시",r.map(x=>({x:x[1],y:x[2]})),C.seoul),ds("ML 보정",r.filter(x=>x[3]!=null).map(x=>({x:x[1],y:x[3]})),C.ml)],
+      {scales:{x:{title:{display:true,text:"실제 추정(명)"}},y:{title:{display:true,text:"예측(명)"}}}});};
+  $("area").onchange=draw;draw();
+},
+()=>{const e=A.errors;
+  if(!A.data.pairs)return $("ecards").replaceChildren(Object.assign(document.createElement("p"),{className:"note",textContent:need}));
+  $("ecards").replaceChildren(...[["과대 예측",e.over+"건"],["과소 예측",e.under+"건"],["1시간 간격 오차 상관",e.autocorr??"-"]].map(([k,v])=>{const d=document.createElement("div");d.className="card";d.append(k,Object.assign(document.createElement("b"),{textContent:v}));return d}));
+  chart("c4","bar",e.hours.map(h=>h+"시"),[ds("서울시",e.seoul,C.seoul),ds("ML 보정(시험)",e.mine,C.ml)]);
+  heat("h1",e.area_hour.areas,e.hours,e.area_hour.m,v=>v.toFixed(0));
+  chart("c5","bar",e.hist.labels,[ds("건수",e.hist.counts,C.seoul)]);
+  chart("c6","line",e.daily.labels,[ds("평균 부호 오차(%)",e.daily.signed,C.real)]);
+},
+()=>{const v=A.vars;
+  if(v.corr.length)heat("h2",v.names,v.names,v.corr,x=>x.toFixed(2));else wait("h2",need);
+  const imp=v.importance;
+  if(imp.length)chart("c7","bar",imp.map(x=>x.name),[ds("중요도",imp.map(x=>x.value),C.ml)],{indexAxis:"y"});
+  else empty("c7","모델 학습이 끝나면 표시됩니다.");
+  Object.entries(v.dist).forEach(([k,h],i)=>chart("d"+i,"bar",h.labels,[ds(k,h.counts,C.real)]));
+  table("cand",["변수","상태"],v.candidates);
+},
+()=>{const m=A.model,ml=m.ml||{},h=m.history;
+  $("mdesc").innerHTML="";
+  const p=document.createElement("p");p.textContent=`모델: ${m.name}. 입력 변수: ${m.features.join(", ")}. 학습 기간: ${m.periods.train?m.periods.train.join(" ~ "):"-"} / 시험 기간: ${m.periods.test?m.periods.test.join(" ~ "):"-"}`;
+  $("mdesc").append(p);
+  table("mtab",["지표","서울시 예측","ML 보정","학습 / 시험 건수"],ml.ready?[["평균 오차율(%)",ml.seoul,ml.mine,`${ml.train} / ${ml.test}`],["MAE(명)",ml.mae_seoul,ml.mae_mine,""],["RMSE(명)",ml.rmse_seoul,ml.rmse_mine,""]]:[["아직 충분한 데이터가 없어요","-","-","-"]]);
+  if(h.length)chart("c8","line",h.map(x=>x.time.slice(5)),[ds("서울시 오차율(%)",h.map(x=>x.seoul_pct),C.seoul),ds("ML 보정 오차율(%)",h.map(x=>x.mine_pct),C.ml)]);
+  else empty("c8","학습 이력이 쌓이면 표시됩니다.");
+},
+()=>table("files",["파일","설명","내려받기"],A.files.map(([n,d])=>{const a=document.createElement("a");a.href="/download/"+n;a.textContent="CSV";return[n,d,a]}))
+];
+function show(i){
+  cur=i;
+  document.querySelectorAll("section").forEach((s,j)=>s.style.display=j===i?"block":"none");
+  document.querySelectorAll(".tab").forEach((b,j)=>b.setAttribute("aria-selected",j===i));
+  tabs[i]();
+}
+function printAll(){document.querySelectorAll("section").forEach(s=>s.style.display="block");tabs.forEach(f=>f());setTimeout(()=>{window.print();show(cur)},700)}
+document.querySelector("nav").replaceChildren(...NAMES.map((n,i)=>{const b=document.createElement("button");b.className="tab";b.textContent=n;b.onclick=()=>show(i);return b}));
+fetch("/api/analysis").then(r=>r.json()).then(d=>{
+  if(d.empty){document.querySelector("main").append("아직 수집된 데이터가 없어요.");return}
+  A=d;$("gen").textContent=`(생성 ${d.generated})`;show(0);
+}).catch(()=>document.querySelector("main").append("분석 자료를 불러오지 못했어요."));
+</script></body></html>

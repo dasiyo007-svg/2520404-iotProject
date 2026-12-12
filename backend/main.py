@@ -2,8 +2,9 @@
 import json, os, sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse, Response
+import analysis
 
 BASE = Path(os.environ.get("IOT_HOME", "/srv/iot"))
 DB = BASE / "data" / "seoul.db"
@@ -70,6 +71,22 @@ def places():
 def report():
     f = BASE / "data" / "report.json"
     return json.loads(f.read_text()) if f.exists() else {}
+
+@app.get("/api/analysis")
+def analysis_api():
+    return analysis.build(BASE) if DB.exists() else {"empty": True}
+
+@app.get("/analysis")
+def analysis_page():
+    return FileResponse(BASE / "frontend" / "analysis.html")
+
+@app.get("/download/{name}")
+def download(name: str):
+    text = analysis.download(BASE, name)
+    if text is None:
+        raise HTTPException(404)
+    return Response("\ufeff" + text, media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f"attachment; filename={name}"})
 
 @app.get("/")
 def index():
