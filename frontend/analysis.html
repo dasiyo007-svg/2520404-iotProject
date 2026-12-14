@@ -62,8 +62,9 @@ select,button.act{font:inherit;border:2px solid var(--ink);border-radius:10px;pa
 <p class="note">시험 구간은 시간이 지나며 바뀌므로, 확인 시점끼리는 같은 조건(같은 모델 설정)에서 비교한 기록입니다.</p>
 <h2>날짜별 MAE (시험 구간, 명)</h2><div class="box"><canvas id="c10"></canvas></div>
 <h2>날짜별 RMSE (시험 구간, 명)</h2><div class="box"><canvas id="c11"></canvas></div>
-<h2>장소별 보정 성능</h2><div class="box"><canvas id="c12"></canvas></div><div class="scroll" id="areatab"></div>
-<h2>요일별 보정 성능</h2><div class="box"><canvas id="c13"></canvas></div><div class="scroll" id="daytab"></div></section>
+<h2>장소별 성능: 서울시 vs 원 모델(α=1)</h2><p class="note">시험 구간 기준입니다. 원 모델은 보정 가드(α)를 적용하기 전의 값이라, 어느 장소에서 도움이 되고 어디서 손해인지 보여줍니다. 실제 서비스의 보정은 위의 α 결과를 따릅니다.</p><div class="box"><canvas id="c12"></canvas></div><div class="scroll" id="areatab"></div>
+<h2>인구 규모와 MAE 개선율</h2><div class="box"><canvas id="c14"></canvas></div><p class="note">장소 10곳의 기술 통계입니다. 규모가 클수록 개선율이 높다면 큰 장소만 선택적으로 보정할 근거가 되지만, 같은 시험 데이터로 장소를 고르면 결과가 부풀려지므로 이후 데이터로 다시 검증해야 합니다.</p>
+<h2>요일별 성능: 서울시 vs 원 모델(α=1)</h2><div class="box"><canvas id="c13"></canvas></div><div class="scroll" id="daytab"></div></section>
 
 <section><h2>06. 전문가 자료실</h2><div class="scroll" id="files"></div>
 <p class="noprint"><button class="act" onclick="printAll()">분석 보고서 인쇄 / PDF 저장</button></p></section>
@@ -114,7 +115,7 @@ const tabs=[
   if(!names.length){["c2","c3"].forEach(i=>empty(i,need));return}
   $("area").replaceChildren(...names.map(n=>new Option(n,n)));
   const draw=()=>{const r=A.compare[$("area").value];
-    chart("c2","line",r.map(x=>x[0]),[ds("실제 추정",r.map(x=>x[1]),C.real),ds("서울시 예측",r.map(x=>x[2]),C.seoul,{borderDash:[6,4]}),ds("ML 보정",r.map(x=>x[3]),C.ml)]);
+    chart("c2","line",r.map(x=>x[0]),[ds("실제 추정",r.map(x=>x[1]),C.real),ds("서울시 예측",r.map(x=>x[2]),C.seoul,{borderDash:[6,4]}),ds("ML 보정",r.map(x=>x[3]),C.ml),ds("ML 원 모델(α=1)",r.map(x=>x[4]),"#7b5ea7",{borderDash:[2,3]})]);
     chart("c3","scatter",null,[ds("서울시",r.map(x=>({x:x[1],y:x[2]})),C.seoul),ds("ML 보정",r.filter(x=>x[3]!=null).map(x=>({x:x[1],y:x[3]})),C.ml)],
       {scales:{x:{title:{display:true,text:"실제 추정(명)"}},y:{title:{display:true,text:"예측(명)"}}}});};
   $("area").onchange=draw;draw();
@@ -152,14 +153,18 @@ const tabs=[
   $("base").textContent=B?`기준 모델 ${B.version||"v1-baseline"} (n_estimators=${B.params.n_estimators}, max_depth=${B.params.max_depth}, learning_rate=${B.params.learning_rate}) · 기준점 ${B.time} · 학습 ${B.train}건`:"첫 학습이 끝나면 기준점이 저장됩니다.";
   table("ckpt",["시점","목표 날짜","실제 기록","학습 건수","보정 MAE","보정 RMSE","서울시 MAE"],P.checkpoints);
   if(P.daily.labels.length){
-    chart("c10","line",P.daily.labels,[ds("서울시",P.daily.mae_s,C.seoul),ds("ML 보정",P.daily.mae_m,C.ml)]);
-    chart("c11","line",P.daily.labels,[ds("서울시",P.daily.rmse_s,C.seoul),ds("ML 보정",P.daily.rmse_m,C.ml)]);
+    chart("c10","line",P.daily.labels,[ds("서울시",P.daily.mae_s,C.seoul),ds("원 모델(α=1)",P.daily.mae_m,C.ml)]);
+    chart("c11","line",P.daily.labels,[ds("서울시",P.daily.rmse_s,C.seoul),ds("원 모델(α=1)",P.daily.rmse_m,C.ml)]);
   }else{empty("c10",gap);empty("c11",gap)}
   const split=(id,tid,rows)=>{
     if(!rows.length){empty(id,gap);return}
-    chart(id,"bar",rows.map(r=>r.name),[ds("서울시 MAE",rows.map(r=>r.mae_s),C.seoul),ds("ML 보정 MAE",rows.map(r=>r.mae_m),C.ml)]);
-    table(tid,["구분","시험 건수","서울시 MAE","보정 MAE","개선율(%)","서울시 RMSE","보정 RMSE"],rows.map(r=>[r.name,r.n,r.mae_s,r.mae_m,r.gain,r.rmse_s,r.rmse_m]));
+    chart(id,"bar",rows.map(r=>r.name),[ds("서울시 MAE",rows.map(r=>r.mae_s),C.seoul),ds("원 모델 MAE",rows.map(r=>r.mae_m),C.ml)]);
+    table(tid,["구분","시험 건수","평균 인구(명)","서울시 MAE","원 모델 MAE","MAE 개선율(%)","서울시 오차율(%)","원 모델 오차율(%)"],rows.map(r=>[r.name,r.n,r.pop,r.mae_s,r.mae_m,r.gain,r.pct_s,r.pct_m]));
   };
+  if(P.by_area.length)chart("c14","scatter",null,[ds("장소",P.by_area.map(r=>({x:r.pop,y:r.gain})),C.ml,{pointRadius:6})],
+    {plugins:{tooltip:{callbacks:{label:c=>`${P.by_area[c.dataIndex].name}: 평균 ${c.parsed.x}명, 개선율 ${c.parsed.y}%`}}},
+     scales:{x:{title:{display:true,text:"장소별 평균 인구(명)"}},y:{title:{display:true,text:"MAE 개선율(%)"}}}});
+  else empty("c14",gap);
   split("c12","areatab",P.by_area);split("c13","daytab",P.by_weekday);
 },
 ()=>table("files",["파일","설명","내려받기"],A.files.map(([n,d])=>{const a=document.createElement("a");a.href="/download/"+n;a.textContent="CSV";return[n,d,a]}))

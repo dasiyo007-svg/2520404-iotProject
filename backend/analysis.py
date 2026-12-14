@@ -9,7 +9,7 @@ FEAT_KO = ["시간대", "요일", "직전 오차", "현재/예측 비율", "보�
 DICT = [("area", "장소명"), ("time", "인구 기준 시각(KST)"), ("ppl_min / ppl_max", "추정 인구 최소·최대(명)"),
         ("base_time", "서울시가 예측을 낸 기준 시각"), ("target_time", "예측 대상 시각"), ("lead_min", "예측 시점과 대상 시각의 간격(분)"),
         ("actual", "실제 추정 인구(최소·최대의 중간값)"), ("seoul", "서울시 예측 인구(중간값)"), ("mine", "머신러닝 보정 예측(시험 구간만)"),
-        ("split", "train=학습, test=시험, gap=분리 구간, unsplit=아직 분할 전"), ("hour / weekday", "대상 시각의 시간대, 요일(0=월)"),
+        ("raw", "가드 없는 원 모델(alpha=1) 예측, 시험 구간만"), ("split", "train=학습, test=시험, gap=분리 구간, unsplit=아직 분할 전"), ("hour / weekday", "대상 시각의 시간대, 요일(0=월)"),
         ("last_log_err", "예측 시점까지 알려진 직전 오차, ln(실제/예측)"), ("now_log_ratio", "예측 시점의 현재 인구 대비 예측, ln(현재/예측)"),
         ("log_ratio", "정답값, ln(실제/예측)"), ("temp / rain / pm10 / pm25 / bikes / alerts", "기온, 강수, 미세먼지, 초미세먼지, 따릉이, 안전 안내")]
 
@@ -52,7 +52,7 @@ def build(base):
     except sqlite3.OperationalError:
         env_n = 0
     P = [{"area": r["area"], "t": r["target_time"], "hour": int(r["hour"]), "a": float(r["actual"]),
-          "s": float(r["seoul"]), "m": float(r["mine"]) if r["mine"] else None, "split": r["split"],
+          "s": float(r["seoul"]), "m": float(r["mine"]) if r["mine"] else None, "r": float(r["raw"]) if r.get("raw") else None, "split": r["split"],
           "f": [float(r[k]) for k in FEATS]} for r in _pairs(base)]
     out = {"generated": datetime.now().strftime("%Y-%m-%d %H:%M"),
            "data": {"total": n, "first": first, "last": last, "days": len(daily["labels"]),
@@ -65,7 +65,7 @@ def build(base):
     by_area = {}
     for x in sorted(P, key=lambda x: x["t"]):
         by_area.setdefault(x["area"], []).append(x)
-    out["compare"] = {a: [[x["t"][5:], x["a"], x["s"], x["m"]] for x in v[-200:]] for a, v in by_area.items()}
+    out["compare"] = {a: [[x["t"][5:], x["a"], x["s"], x["m"], x["r"]] for x in v[-200:]] for a, v in by_area.items()}
     hours = range(24)
     hs = lambda k, h, rows=P: [abs(x[k]) for x in rows if x["hour"] == h and x[k] is not None]
     dd = {}
@@ -104,13 +104,14 @@ def build(base):
                     "ml": ml, "history": json.loads(hf.read_text()) if hf.exists() else [],
                     "periods": {s: [min(v), max(v)] if v else None for s, v in per.items()}}
     DAY = "월화수목금토일"
-    R = [x for x in P if x["m"] is not None]
-    def stat(rows):
-        es, em = [x["s"] - x["a"] for x in rows], [x["m"] - x["a"] for x in rows]
-        f = lambda e, g: round(float(g(np.abs(e) if g is np.mean else np.square(e))), 1)
-        ms, mm = f(es, np.mean), f(em, np.mean)
-        return {"n": len(rows), "mae_s": ms, "mae_m": mm, "gain": round((ms - mm) / ms * 100, 1) if ms else None,
-                "rmse_s": round(float(np.sqrt(np.mean(np.square(es)))), 1), "rmse_m": round(float(np.sqrt(np.mean(np.square(em)))), 1)}
+    R = [x for x in P if x["r"] is not None]
+    def stat(rows):  # 시험 구간에서 서울시와 원 모델(alpha=1)을 같은 행으로 비교
+        a = np.array([x["a"] for x in rows]); es = np.array([x["s"] for x in rows]) - a; em = np.array([x["r"] for x in rows]) - a
+        ms, mm = float(np.mean(np.abs(es))), float(np.mean(np.abs(em)))
+        return {"n": len(rows), "pop": round(float(a.mean())), "mae_s": round(ms, 1), "mae_m": round(mm, 1),
+                "gain": round((ms - mm) / ms * 100, 1) if ms else None,
+                "rmse_s": round(float(np.sqrt(np.mean(es ** 2))), 1), "rmse_m": round(float(np.sqrt(np.mean(em ** 2))), 1),
+                "pct_s": round(float(np.mean(np.abs(es) / a * 100)), 1), "pct_m": round(float(np.mean(np.abs(em) / a * 100)), 1)}
     group = lambda key: {k: stat([x for x in R if key(x) == k]) for k in sorted({key(x) for x in R})}
     daily = group(lambda x: x["t"][5:10])
     wk = group(lambda x: int(x["f"][1]))

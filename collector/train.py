@@ -98,8 +98,10 @@ def main():
     final = None
     if len(train) >= 150 and len(test) >= 60:
         model = fit(train, done, areas)
+        raw = raw_fit(train, done, areas)  # 가드 없는 원 모델: 장소별·요일별 진단용
         for r in test:
             r["mine"] = corrected(model, r)
+            r["raw"] = corrected(raw, r)
         seoul = mean([error(r["pred"], r["real"]) for r in test])
         mine = mean([error(r["mine"], r["real"]) for r in test])
         rep["ml"] = {"ready": True, "seoul": seoul, "mine": mine, "train": len(train), "test": len(test)}
@@ -123,13 +125,13 @@ def main():
     ids.update({id(r): "train" for r in train})
     with open(BASE / "data" / "pairs.csv", "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
-        w.writerow(["area", "base_time", "target_time", "lead_min", "actual", "seoul", "mine", "split",
+        w.writerow(["area", "base_time", "target_time", "lead_min", "actual", "seoul", "mine", "raw", "split",
                     "hour", "weekday", "last_log_err", "now_log_ratio", "log_ratio"])
         for r in done:
             x = features(r, done, areas)
             w.writerow([r["area"], f"{r['base']:%Y-%m-%d %H:%M}", f"{r['target']:%Y-%m-%d %H:%M}",
                         int((r["target"] - r["base"]).total_seconds() // 60), r["real"], r["pred"],
-                        round(r["mine"]) if "mine" in r else "", ids.get(id(r), "gap") if ok else "unsplit",
+                        round(r["mine"]) if "mine" in r else "", round(r["raw"]) if "raw" in r else "", ids.get(id(r), "gap") if ok else "unsplit",
                         r["target"].hour, x[2], round(x[3], 4), round(x[4], 4),
                         round(math.log(r["real"] / r["pred"]), 4)])
     if ok:
