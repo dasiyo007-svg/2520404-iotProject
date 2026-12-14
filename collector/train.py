@@ -7,7 +7,7 @@ from sklearn.ensemble import GradientBoostingRegressor
 
 BASE = Path(os.environ.get("IOT_HOME", "/srv/iot"))
 # 기준 모델: 실험 기간 동안 바꾸지 않습니다. 바꾸면 버전 이름도 새로 정하세요.
-MODEL_VERSION = "v2-ratio-shrink"  # v1-baseline: 손실함수 고정, 보정 강도 없음
+MODEL_VERSION = "v3-constrained"  # v1: 손실 고정 / v2: 오차율만으로 선택(alpha=0 선택됨) / v3: 오차율 제약 + MAE 최소
 MODEL_PARAMS = dict(n_estimators=100, max_depth=2, learning_rate=0.05, random_state=0)
 KST = timezone(timedelta(hours=9))
 parse = lambda s: datetime.strptime(s, "%Y-%m-%d %H:%M")
@@ -52,20 +52,31 @@ class Shrunk:
     def predict(self, X):
         return self.alpha * self.model.predict(X)
 
+def raw_fit(train, done, areas):
+    """보정 강도 제한 없이(alpha=1) 학습한 원 모델. 학습 곡선 진단에 쓴다."""
+    X = [features(r, done, areas) for r in train]
+    y = [math.log(r["real"] / r["pred"]) for r in train]
+    return Shrunk(GradientBoostingRegressor(**MODEL_PARAMS).fit(X, y), 1.0, "squared_error")
+
 def fit(train, done, areas):
     X = [features(r, done, areas) for r in train]
     y = [math.log(r["real"] / r["pred"]) for r in train]
     loss, alpha = "squared_error", 0.5
     cut = int(len(train) * 0.8)
     if cut >= 30 and len(train) - cut >= 10:
-        # 학습 데이터의 마지막 20%로 손실함수와 보정 강도를 오차율 기준으로 고른다 (시험 데이터는 사용하지 않음)
+        # 학습 데이터의 마지막 20%로 고른다 (시험 데이터는 사용하지 않음).
+        # 규칙: 오차율이 서울시보다 나빠지지 않는 후보 중 MAE(명)가 가장 작은 조합. 없으면 alpha=0(서울시 그대로).
         val, best = train[cut:], None
+        base = sum(error(r["pred"], r["real"]) for r in val) / len(val)
         for l in LOSSES:
             p = GradientBoostingRegressor(loss=l, **MODEL_PARAMS).fit(X[:cut], y[:cut]).predict(X[cut:])
             for a in ALPHAS:
-                score = sum(error(r["pred"] * math.exp(a * v), r["real"]) for r, v in zip(val, p)) / len(val)
-                if best is None or score < best[0]:
-                    best = (score, l, a)
+                fixed = [r["pred"] * math.exp(a * v) for r, v in zip(val, p)]
+                if sum(error(c, r["real"]) for c, r in zip(fixed, val)) / len(val) > base + 1e-9:
+                    continue
+                mae = sum(abs(c - r["real"]) for c, r in zip(fixed, val)) / len(val)
+                if best is None or mae < best[0] - 1e-9:
+                    best = (mae, l, a)
         _, loss, alpha = best
     return Shrunk(GradientBoostingRegressor(loss=loss, **MODEL_PARAMS).fit(X, y), alpha, loss)
 
@@ -135,7 +146,7 @@ def main():
         curve = []  # 같은 시험 데이터로, 학습 데이터를 25%→100%로 늘렸을 때의 성능
         for frac in (0.25, 0.5, 0.75, 1.0):
             sub = train[:max(int(len(train) * frac), 10)]
-            m = fit(sub, done, areas)
+            m = raw_fit(sub, done, areas)
             e = [corrected(m, r) - r["real"] for r in t]
             curve.append({"n": len(sub), "mae": mae(e), "rmse": rmse(e),
                           "pct": mean([error(corrected(m, r), r["real"]) for r in t])})
