@@ -7,7 +7,7 @@ from sklearn.ensemble import GradientBoostingRegressor
 
 BASE = Path(os.environ.get("IOT_HOME", "/srv/iot"))
 # 기준 모델: 실험 기간 동안 바꾸지 않습니다. 바꾸면 버전 이름도 새로 정하세요.
-MODEL_VERSION = "v1-baseline"
+MODEL_VERSION = "v2-ratio-shrink"  # v1-baseline: 손실함수 고정, 보정 강도 없음
 MODEL_PARAMS = dict(n_estimators=100, max_depth=2, learning_rate=0.05, random_state=0)
 KST = timezone(timedelta(hours=9))
 parse = lambda s: datetime.strptime(s, "%Y-%m-%d %H:%M")
@@ -40,10 +40,34 @@ def features(r, done, areas):
     return [math.sin(angle), math.cos(angle), r["target"].weekday(), last,
             math.log(r["now"] / r["pred"])] + [int(r["area"] == a) for a in areas]
 
+LOSSES = ("squared_error", "absolute_error", "huber")
+ALPHAS = (0.0, 0.25, 0.5, 0.75, 1.0)
+
+class Shrunk:
+    """로그 비율 예측에 보정 강도 alpha를 곱한다. alpha=0이면 서울시 예측 그대로."""
+    def __init__(self, model, alpha, loss):
+        self.model, self.alpha, self.loss = model, alpha, loss
+        self.feature_importances_ = model.feature_importances_
+
+    def predict(self, X):
+        return self.alpha * self.model.predict(X)
+
 def fit(train, done, areas):
-    model = GradientBoostingRegressor(**MODEL_PARAMS)
-    return model.fit([features(r, done, areas) for r in train],
-                     [math.log(r["real"] / r["pred"]) for r in train])
+    X = [features(r, done, areas) for r in train]
+    y = [math.log(r["real"] / r["pred"]) for r in train]
+    loss, alpha = "squared_error", 0.5
+    cut = int(len(train) * 0.8)
+    if cut >= 30 and len(train) - cut >= 10:
+        # 학습 데이터의 마지막 20%로 손실함수와 보정 강도를 오차율 기준으로 고른다 (시험 데이터는 사용하지 않음)
+        val, best = train[cut:], None
+        for l in LOSSES:
+            p = GradientBoostingRegressor(loss=l, **MODEL_PARAMS).fit(X[:cut], y[:cut]).predict(X[cut:])
+            for a in ALPHAS:
+                score = sum(error(r["pred"] * math.exp(a * v), r["real"]) for r, v in zip(val, p)) / len(val)
+                if best is None or score < best[0]:
+                    best = (score, l, a)
+        _, loss, alpha = best
+    return Shrunk(GradientBoostingRegressor(loss=loss, **MODEL_PARAMS).fit(X, y), alpha, loss)
 
 def main():
     rows = [r for r in load() if r["pred"] > 0 and r["now"] > 0]
@@ -105,7 +129,7 @@ def main():
         rmse = lambda e: round(math.sqrt(sum(v * v for v in e) / len(e)), 1)
         imp = final.feature_importances_
         names = ["시간(sin)", "시간(cos)", "요일", "직전 오차", "현재/예측 비율"]
-        rep["ml"].update(mae_seoul=mae(ss), mae_mine=mae(sm), rmse_seoul=rmse(ss), rmse_mine=rmse(sm),
+        rep["ml"].update(loss=model.loss, alpha=model.alpha, mae_seoul=mae(ss), mae_mine=mae(sm), rmse_seoul=rmse(ss), rmse_mine=rmse(sm),
             importance=[{"name": n, "value": round(float(v), 3)} for n, v in zip(names, imp)]
                        + [{"name": "장소", "value": round(float(sum(imp[5:])), 3)}])
         curve = []  # 같은 시험 데이터로, 학습 데이터를 25%→100%로 늘렸을 때의 성능
@@ -120,7 +144,7 @@ def main():
         h = json.loads(hist.read_text()) if hist.exists() else []
         h.append({"time": rep["updated"], "n": rep["n"], "train": len(train), "test": len(test),
                   "seoul_pct": rep["ml"]["seoul"], "mine_pct": rep["ml"]["mine"],
-                  "version": MODEL_VERSION, "mae_seoul": mae(ss), "mae_mine": mae(sm), "rmse_seoul": rmse(ss), "rmse_mine": rmse(sm)})
+                  "version": MODEL_VERSION, "loss": model.loss, "alpha": model.alpha, "mae_seoul": mae(ss), "mae_mine": mae(sm), "rmse_seoul": rmse(ss), "rmse_mine": rmse(sm)})
         hist.write_text(json.dumps(h[-300:], ensure_ascii=False))
         first = BASE / "data" / "baseline.json"  # 처음 학습한 결과를 기준점으로 한 번만 저장
         if not first.exists():

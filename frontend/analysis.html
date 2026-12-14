@@ -137,7 +137,7 @@ const tabs=[
 },
 ()=>{const m=A.model,ml=m.ml||{},h=m.history;
   $("mdesc").innerHTML="";
-  const p=document.createElement("p");p.textContent=`모델: ${m.name}. 입력 변수: ${m.features.join(", ")}. 학습 기간: ${m.periods.train?m.periods.train.join(" ~ "):"-"} / 시험 기간: ${m.periods.test?m.periods.test.join(" ~ "):"-"}`;
+  const p=document.createElement("p");p.textContent=`모델: ${m.name}. 입력 변수: ${m.features.join(", ")}.${ml.loss?` 선택된 손실함수: ${ml.loss}, 보정 강도 α=${ml.alpha} (0이면 서울시 예측 그대로, 1이면 모델 보정 전부 반영).`:""} 학습 기간: ${m.periods.train?m.periods.train.join(" ~ "):"-"} / 시험 기간: ${m.periods.test?m.periods.test.join(" ~ "):"-"}`;
   $("mdesc").append(p);
   table("mtab",["지표","서울시 예측","ML 보정","학습 / 시험 건수"],ml.ready?[["평균 오차율(%)",ml.seoul,ml.mine,`${ml.train} / ${ml.test}`],["MAE(명)",ml.mae_seoul,ml.mae_mine,""],["RMSE(명)",ml.rmse_seoul,ml.rmse_mine,""]]:[["아직 충분한 데이터가 없어요","-","-","-"]]);
   if(h.length)chart("c8","line",h.map(x=>x.time.slice(5)),[ds("서울시 오차율(%)",h.map(x=>x.seoul_pct),C.seoul),ds("ML 보정 오차율(%)",h.map(x=>x.mine_pct),C.ml)]);
