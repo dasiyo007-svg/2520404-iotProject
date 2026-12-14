@@ -1,6 +1,6 @@
 """전문가용 분석: DB, pairs.csv, report/history를 읽어 진단 자료를 만든다."""
 import csv, io, json, sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 import numpy as np
 
@@ -103,6 +103,33 @@ def build(base):
                     "features": ["시간(sin, cos)", "요일", "직전 오차", "현재/예측 비율", "장소(원-핫)"],
                     "ml": ml, "history": json.loads(hf.read_text()) if hf.exists() else [],
                     "periods": {s: [min(v), max(v)] if v else None for s, v in per.items()}}
+    DAY = "월화수목금토일"
+    R = [x for x in P if x["m"] is not None]
+    def stat(rows):
+        es, em = [x["s"] - x["a"] for x in rows], [x["m"] - x["a"] for x in rows]
+        f = lambda e, g: round(float(g(np.abs(e) if g is np.mean else np.square(e))), 1)
+        ms, mm = f(es, np.mean), f(em, np.mean)
+        return {"n": len(rows), "mae_s": ms, "mae_m": mm, "gain": round((ms - mm) / ms * 100, 1) if ms else None,
+                "rmse_s": round(float(np.sqrt(np.mean(np.square(es)))), 1), "rmse_m": round(float(np.sqrt(np.mean(np.square(em)))), 1)}
+    group = lambda key: {k: stat([x for x in R if key(x) == k]) for k in sorted({key(x) for x in R})}
+    daily = group(lambda x: x["t"][5:10])
+    wk = group(lambda x: int(x["f"][1]))
+    perf = {"daily": {"labels": list(daily), **{k: [v[k] for v in daily.values()] for k in ("mae_s", "mae_m", "rmse_s", "rmse_m")}},
+            "by_area": [{"name": k, **v} for k, v in group(lambda x: x["area"]).items()],
+            "by_weekday": [{"name": DAY[k], **v} for k, v in wk.items()],
+            "curve": ml.get("curve", []), "seoul_mae": ml.get("mae_seoul"), "baseline": None, "checkpoints": []}
+    bf = base / "data" / "baseline.json"
+    if bf.exists():
+        b = perf["baseline"] = json.loads(bf.read_text())
+        fmt = "%Y-%m-%d %H:%M"
+        t0 = datetime.strptime(b["time"], fmt)
+        for label, days in (("기준점", 0), ("1주 후", 7), ("2주 후", 14), ("4주 후", 28)):
+            due = t0 + timedelta(days=days)
+            hit = next((x for x in out["model"]["history"] if datetime.strptime(x["time"], fmt) >= due), None)
+            perf["checkpoints"].append([label, due.strftime("%m-%d"), hit["time"][5:] if hit else "도달 전",
+                                        hit["train"] if hit else None, hit["mae_mine"] if hit else None,
+                                        hit["rmse_mine"] if hit else None, hit["mae_seoul"] if hit else None])
+    out["perf"] = perf
     out["files"] = [["population.csv", "원본: 인구 수집 데이터"], ["forecast.csv", "원본: 서울시 예측 데이터"],
                     ["env.csv", "원본: 날씨·안전 데이터"], ["pairs.csv", "가공: 실제값·서울시·보정 비교(변수 포함)"],
                     ["history.csv", "모델 학습·검증 이력"], ["data_dictionary.csv", "데이터 사전"]]

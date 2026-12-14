@@ -55,7 +55,15 @@ select,button.act{font:inherit;border:2px solid var(--ink);border-radius:10px;pa
 <h2>추가 수집 후보</h2><div class="scroll" id="cand"></div></section>
 
 <section><h2>05. 모델 진단</h2><div id="mdesc"></div><div class="scroll" id="mtab"></div>
-<h2>성능 변화 (학습할 때마다 기록)</h2><div class="box"><canvas id="c8"></canvas></div></section>
+<h2>성능 변화 (학습할 때마다 기록)</h2><div class="box"><canvas id="c8"></canvas></div>
+<h2>실험: 데이터가 늘수록 보정 성능이 좋아지는가?</h2><p id="verdict"></p><div class="box"><canvas id="c9"></canvas></div>
+<p class="note">같은 시험 데이터로, 학습 데이터만 25%·50%·75%·100%로 늘려 비교합니다.</p>
+<h2>기준 모델과 확인 시점 (기준점, 1주, 2주, 4주)</h2><p id="base"></p><div class="scroll" id="ckpt"></div>
+<p class="note">시험 구간은 시간이 지나며 바뀌므로, 확인 시점끼리는 같은 조건(같은 모델 설정)에서 비교한 기록입니다.</p>
+<h2>날짜별 MAE (시험 구간, 명)</h2><div class="box"><canvas id="c10"></canvas></div>
+<h2>날짜별 RMSE (시험 구간, 명)</h2><div class="box"><canvas id="c11"></canvas></div>
+<h2>장소별 보정 성능</h2><div class="box"><canvas id="c12"></canvas></div><div class="scroll" id="areatab"></div>
+<h2>요일별 보정 성능</h2><div class="box"><canvas id="c13"></canvas></div><div class="scroll" id="daytab"></div></section>
 
 <section><h2>06. 전문가 자료실</h2><div class="scroll" id="files"></div>
 <p class="noprint"><button class="act" onclick="printAll()">분석 보고서 인쇄 / PDF 저장</button></p></section>
@@ -63,7 +71,7 @@ select,button.act{font:inherit;border:2px solid var(--ink);border-radius:10px;pa
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <script>
 const $=id=>document.getElementById(id),C={real:"#4a3228",seoul:"#ff7f96",ml:"#3b82c4"},charts={};
-const NAMES=["01 데이터 현황","02 예측 비교","03 오차 분석","04 변수 분석","05 모델 진단","06 전문가 자료실"];
+const NAMES=["01 데이터 현황","02 예측 비교","03 오차 분석","04 변수 분석","05 모델 성능 추적","06 전문가 자료실"];
 let A,cur=0;
 const pct=v=>v==null?"-":v+"%";
 function chart(id,type,labels,sets,opt={}){
@@ -134,6 +142,25 @@ const tabs=[
   table("mtab",["지표","서울시 예측","ML 보정","학습 / 시험 건수"],ml.ready?[["평균 오차율(%)",ml.seoul,ml.mine,`${ml.train} / ${ml.test}`],["MAE(명)",ml.mae_seoul,ml.mae_mine,""],["RMSE(명)",ml.rmse_seoul,ml.rmse_mine,""]]:[["아직 충분한 데이터가 없어요","-","-","-"]]);
   if(h.length)chart("c8","line",h.map(x=>x.time.slice(5)),[ds("서울시 오차율(%)",h.map(x=>x.seoul_pct),C.seoul),ds("ML 보정 오차율(%)",h.map(x=>x.mine_pct),C.ml)]);
   else empty("c8","학습 이력이 쌓이면 표시됩니다.");
+  const P=A.perf,gap="시험 구간 데이터가 쌓이면 표시됩니다.";
+  if(P.curve.length){
+    chart("c9","line",P.curve.map(x=>x.n+"건"),[ds("보정 MAE(명)",P.curve.map(x=>x.mae),C.ml),ds("보정 RMSE(명)",P.curve.map(x=>x.rmse),"#7b5ea7"),ds("서울시 MAE(명)",P.curve.map(()=>P.seoul_mae),C.seoul,{borderDash:[6,4],pointRadius:0})]);
+    const f=P.curve[0],l=P.curve[P.curve.length-1],d=+(f.mae-l.mae).toFixed(1);
+    $("verdict").textContent=`학습 데이터를 ${f.n}건에서 ${l.n}건으로 늘리자 시험 MAE가 ${f.mae}명에서 ${l.mae}명으로 `+(d>0?`${d}명 줄었어요.`:d<0?`${-d}명 늘었어요. 데이터를 늘려도 좋아진다고 말하기는 아직 어려워요.`:"변하지 않았어요.");
+  }else{empty("c9",gap);$("verdict").textContent=""}
+  const B=P.baseline;
+  $("base").textContent=B?`기준 모델 ${B.version||"v1-baseline"} (n_estimators=${B.params.n_estimators}, max_depth=${B.params.max_depth}, learning_rate=${B.params.learning_rate}) · 기준점 ${B.time} · 학습 ${B.train}건`:"첫 학습이 끝나면 기준점이 저장됩니다.";
+  table("ckpt",["시점","목표 날짜","실제 기록","학습 건수","보정 MAE","보정 RMSE","서울시 MAE"],P.checkpoints);
+  if(P.daily.labels.length){
+    chart("c10","line",P.daily.labels,[ds("서울시",P.daily.mae_s,C.seoul),ds("ML 보정",P.daily.mae_m,C.ml)]);
+    chart("c11","line",P.daily.labels,[ds("서울시",P.daily.rmse_s,C.seoul),ds("ML 보정",P.daily.rmse_m,C.ml)]);
+  }else{empty("c10",gap);empty("c11",gap)}
+  const split=(id,tid,rows)=>{
+    if(!rows.length){empty(id,gap);return}
+    chart(id,"bar",rows.map(r=>r.name),[ds("서울시 MAE",rows.map(r=>r.mae_s),C.seoul),ds("ML 보정 MAE",rows.map(r=>r.mae_m),C.ml)]);
+    table(tid,["구분","시험 건수","서울시 MAE","보정 MAE","개선율(%)","서울시 RMSE","보정 RMSE"],rows.map(r=>[r.name,r.n,r.mae_s,r.mae_m,r.gain,r.rmse_s,r.rmse_m]));
+  };
+  split("c12","areatab",P.by_area);split("c13","daytab",P.by_weekday);
 },
 ()=>table("files",["파일","설명","내려받기"],A.files.map(([n,d])=>{const a=document.createElement("a");a.href="/download/"+n;a.textContent="CSV";return[n,d,a]}))
 ];
@@ -150,3 +177,4 @@ fetch("/api/analysis").then(r=>r.json()).then(d=>{
   A=d;$("gen").textContent=`(생성 ${d.generated})`;show(0);
 }).catch(()=>document.querySelector("main").append("분석 자료를 불러오지 못했어요."));
 </script></body></html>
+
