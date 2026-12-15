@@ -130,6 +130,10 @@ def build(base):
             perf["checkpoints"].append([label, due.strftime("%m-%d"), hit["time"][5:] if hit else "도달 전",
                                         hit["train"] if hit else None, hit["mae_mine"] if hit else None,
                                         hit["rmse_mine"] if hit else None, hit["mae_seoul"] if hit else None])
+    dall = {}
+    for x in P:
+        dall.setdefault(x["t"][5:10], []).append(abs(x["es"]))
+    perf["daily_all"] = {"labels": sorted(dall), "pct": [_mean(dall[k]) for k in sorted(dall)], "n": [len(dall[k]) for k in sorted(dall)]}
     out["perf"] = perf
     out["files"] = [["population.csv", "원본: 인구 수집 데이터"], ["forecast.csv", "원본: 서울시 예측 데이터"],
                     ["env.csv", "원본: 날씨·안전 데이터"], ["pairs.csv", "가공: 실제값·서울시·보정 비교(변수 포함)"],
