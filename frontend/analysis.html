@@ -58,6 +58,8 @@ select,button.act{font:inherit;border:2px solid var(--ink);border-radius:10px;pa
 <h2>성능 변화 (학습할 때마다 기록)</h2><div class="box"><canvas id="c8"></canvas></div>
 <h2>날짜별 서울시 오차율 (전체 검증 데이터)</h2><div class="box"><canvas id="c15"></canvas></div>
 <p class="note">학습·시험 구분 없이, 대상 시각이 그 날짜인 모든 검증 데이터에서 서울시 예측이 실제 추정값과 평균 몇 % 달랐는지 보여줍니다. 위의 "성능 변화" 그래프는 학습할 때마다 시험 구간이 이동하므로 시간에 따른 개선으로 해석하면 안 되고, 이 그래프가 날짜별 서울시 자체의 오차 추이를 보여줍니다. 건수가 적은 날(막대)은 숫자가 흔들릴 수 있습니다.</p>
+<h2>요일별 서울시 오차율 (전체 검증 데이터)</h2><div class="box"><canvas id="c16"></canvas></div><div class="scroll" id="wdall"></div>
+<p class="note">서울시는 학습하지 않으므로 학습·시험 구분 없이 모든 검증 데이터로 계산합니다. 평균 부호 오차는 +이면 서울시가 실제보다 많게, -이면 적게 예측했다는 뜻입니다. 같은 요일을 한두 번만 관측했으므로 요일 효과와 날짜 효과를 구분할 수 없습니다. 관측 일수가 늘면 신뢰할 수 있습니다.</p>
 <h2>실험: 데이터가 늘수록 보정 성능이 좋아지는가?</h2><p id="verdict"></p><div class="box"><canvas id="c9"></canvas></div>
 <p class="note">같은 시험 데이터로, 학습 데이터만 25%·50%·75%·100%로 늘려 비교합니다. 보정 강도 제한 없이(α=1) 학습한 원 모델 기준이라, 서울시 예측과 달라진 정도를 그대로 볼 수 있습니다.</p>
 <h2>기준 모델과 확인 시점 (기준점, 1주, 2주, 4주)</h2><p id="base"></p><div class="scroll" id="ckpt"></div>
@@ -149,6 +151,11 @@ const tabs=[
   if(D.labels.length)chart("c15","bar",D.labels,[ds("서울시 오차율(%)",D.pct,C.seoul,{type:"line",yAxisID:"y",order:0}),ds("검증 건수",D.n,"#b7c9dc",{yAxisID:"y1",order:1})],
     {scales:{y:{title:{display:true,text:"오차율(%)"}},y1:{position:"right",grid:{drawOnChartArea:false},title:{display:true,text:"건수"}}}});
   else empty("c15",need);
+  const W=P.weekday_all;
+  if(W.some(r=>r.n)){
+    chart("c16","bar",W.map(r=>r.name),[ds("서울시 오차율(%)",W.map(r=>r.pct),C.seoul)]);
+    table("wdall",["요일","검증 건수","관측 일수","평균 오차율(%)","평균 부호 오차(%)","MAE(명)"],W.map(r=>[r.name,r.n,r.days,r.pct,r.signed,r.mae]));
+  }else empty("c16",need);
   if(P.curve.length){
     chart("c9","line",P.curve.map(x=>x.n+"건"),[ds("보정 MAE(명)",P.curve.map(x=>x.mae),C.ml),ds("보정 RMSE(명)",P.curve.map(x=>x.rmse),"#7b5ea7"),ds("서울시 MAE(명)",P.curve.map(()=>P.seoul_mae),C.seoul,{borderDash:[6,4],pointRadius:0})]);
     const f=P.curve[0],l=P.curve[P.curve.length-1],d=+(f.mae-l.mae).toFixed(1);

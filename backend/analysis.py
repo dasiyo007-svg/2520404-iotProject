@@ -134,6 +134,12 @@ def build(base):
     for x in P:
         dall.setdefault(x["t"][5:10], []).append(abs(x["es"]))
     perf["daily_all"] = {"labels": sorted(dall), "pct": [_mean(dall[k]) for k in sorted(dall)], "n": [len(dall[k]) for k in sorted(dall)]}
+    perf["weekday_all"] = []
+    for i, name in enumerate("월화수목금토일"):
+        rows = [x for x in P if int(x["f"][1]) == i]
+        perf["weekday_all"].append({"name": name, "n": len(rows), "days": len({x["t"][:10] for x in rows}),
+            "pct": _mean([abs(x["es"]) for x in rows]), "signed": _mean([x["es"] for x in rows]),
+            "mae": _mean([abs(x["s"] - x["a"]) for x in rows])})
     out["perf"] = perf
     out["files"] = [["population.csv", "원본: 인구 수집 데이터"], ["forecast.csv", "원본: 서울시 예측 데이터"],
                     ["env.csv", "원본: 날씨·안전 데이터"], ["pairs.csv", "가공: 실제값·서울시·보정 비교(변수 포함)"],
