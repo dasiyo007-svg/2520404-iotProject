@@ -8,7 +8,7 @@ FEATS = ["hour", "weekday", "last_log_err", "now_log_ratio", "log_ratio"]
 FEAT_KO = ["시간대", "요일", "직전 오차", "현재/예측 비율", "보정할 오차(로그)"]
 DICT = [("area", "장소명"), ("time", "인구 기준 시각(KST)"), ("ppl_min / ppl_max", "추정 인구 최소·최대(명)"),
         ("base_time", "서울시가 예측을 낸 기준 시각"), ("target_time", "예측 대상 시각"), ("lead_min", "예측 시점과 대상 시각의 간격(분)"),
-        ("actual", "실제 추정 인구(최소·최대의 중간값)"), ("seoul", "서울시 예측 인구(중간값)"), ("mine", "머신러닝 보정 예측(시험 구간만)"),
+        ("actual", "실제 추정 인구(최소·최대의 중간값)"), ("seoul", "서울시 예측 인구(중간값)"), ("mine", "서비스 규칙을 적용한 보정 예측(v4: 평균 인구 1.5만 명 이상 장소만, 시험 구간만)"),
         ("raw", "가드 없는 원 모델(alpha=1) 예측, 시험 구간만"), ("split", "train=학습, test=시험, gap=분리 구간, unsplit=아직 분할 전"), ("hour / weekday", "대상 시각의 시간대, 요일(0=월)"),
         ("last_log_err", "예측 시점까지 알려진 직전 오차, ln(실제/예측)"), ("now_log_ratio", "예측 시점의 현재 인구 대비 예측, ln(현재/예측)"),
         ("log_ratio", "정답값, ln(실제/예측)"), ("temp / rain / pm10 / pm25 / bikes / alerts", "기온, 강수, 미세먼지, 초미세먼지, 따릉이, 안전 안내")]
@@ -83,10 +83,11 @@ def build(base):
         "over": sum(x["es"] > 0 for x in P), "under": sum(x["es"] < 0 for x in P),
         "daily": {"labels": list(dd), "signed": [_mean(v) for v in dd.values()]},
         "autocorr": round(float(np.mean(ac)), 2) if ac else None}
-    ml = {}
+    ml, rpt = {}, {}
     rf = base / "data" / "report.json"
     if rf.exists():
-        ml = json.loads(rf.read_text()).get("ml", {})
+        rpt = json.loads(rf.read_text())
+        ml = rpt.get("ml", {})
     vars_ = {"names": FEAT_KO, "corr": [], "dist": {}, "importance": ml.get("importance", []),
              "candidates": [["시간대·요일", "사용 중"], ["직전 오차", "사용 중"], ["기온·강수·미세먼지", "수집 중, 아직 학습에 미사용"],
                             ["공휴일 여부", "미수집 (추가 후보)"], ["최근 1~3시간 인구 변화량", "미사용 (추가 후보)"]]}
@@ -101,7 +102,7 @@ def build(base):
     per = {s: [x["t"] for x in P if x["split"] == s] for s in ("train", "test")}
     out["model"] = {"name": "GradientBoostingRegressor (n_estimators=100, max_depth=2, learning_rate=0.05)",
                     "features": ["시간(sin, cos)", "요일", "직전 오차", "현재/예측 비율", "장소(원-핫)"],
-                    "ml": ml, "history": json.loads(hf.read_text()) if hf.exists() else [],
+                    "ml": ml, "holdout": rpt.get("holdout"), "history": json.loads(hf.read_text()) if hf.exists() else [],
                     "periods": {s: [min(v), max(v)] if v else None for s, v in per.items()}}
     DAY = "월화수목금토일"
     R = [x for x in P if x["r"] is not None]

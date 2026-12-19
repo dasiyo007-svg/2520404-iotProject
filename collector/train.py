@@ -7,7 +7,8 @@ from sklearn.ensemble import GradientBoostingRegressor
 
 BASE = Path(os.environ.get("IOT_HOME", "/srv/iot"))
 # 기준 모델: 실험 기간 동안 바꾸지 않습니다. 바꾸면 버전 이름도 새로 정하세요.
-MODEL_VERSION = "v3-constrained"  # v1: 손실 고정 / v2: 오차율만으로 선택(alpha=0 선택됨) / v3: 오차율 제약 + MAE 최소
+MODEL_VERSION = "v4-size-gate"  # v1: 손실 고정 / v2: 오차율만으로 선택 / v3: 오차율 제약 + MAE 최소 / v4: 대형 장소만 보정
+GATE_POP = 15000  # 사전 등록 규칙: 평균 인구 1.5만 명 이상 장소만 보정 (배포 후 바꾸지 않음)
 MODEL_PARAMS = dict(n_estimators=100, max_depth=2, learning_rate=0.05, random_state=0)
 KST = timezone(timedelta(hours=9))
 parse = lambda s: datetime.strptime(s, "%Y-%m-%d %H:%M")
@@ -58,27 +59,51 @@ def raw_fit(train, done, areas):
     y = [math.log(r["real"] / r["pred"]) for r in train]
     return Shrunk(GradientBoostingRegressor(**MODEL_PARAMS).fit(X, y), 1.0, "squared_error")
 
-def fit(train, done, areas):
+def gate(rows):
+    """평균 인구가 GATE_POP 이상인 장소만 보정 대상으로 한다. (v4 사전 등록 규칙)"""
+    pops = {}
+    for r in rows:
+        pops.setdefault(r["area"], []).append(r["real"])
+    return {a for a, v in pops.items() if sum(v) / len(v) >= GATE_POP}
+
+def register():
+    """규칙을 처음 배포한 시각을 한 번만 기록한다. 이 시각 이후 데이터로만 사전 등록 검증을 한다."""
+    f = BASE / "data" / "registration.json"
+    if not f.exists():
+        f.write_text(json.dumps({"time": f"{datetime.now(KST):%Y-%m-%d %H:%M}", "version": MODEL_VERSION,
+                                 "gate_pop": GATE_POP}, ensure_ascii=False))
+    return parse(json.loads(f.read_text())["time"])
+
+def fit(train, done, areas, big=None):
     X = [features(r, done, areas) for r in train]
     y = [math.log(r["real"] / r["pred"]) for r in train]
     loss, alpha = "squared_error", 0.5
     cut = int(len(train) * 0.8)
     if cut >= 30 and len(train) - cut >= 10:
-        # 학습 데이터의 마지막 20%로 고른다 (시험 데이터는 사용하지 않음).
+        # 학습 데이터의 마지막 20%로 고른다 (시험 데이터는 사용하지 않음). big이 있으면 보정 대상 장소의 행만 평가한다.
         # 규칙: 오차율이 서울시보다 나빠지지 않는 후보 중 MAE(명)가 가장 작은 조합. 없으면 alpha=0(서울시 그대로).
-        val, best = train[cut:], None
-        base = sum(error(r["pred"], r["real"]) for r in val) / len(val)
+        best = None
         for l in LOSSES:
             p = GradientBoostingRegressor(loss=l, **MODEL_PARAMS).fit(X[:cut], y[:cut]).predict(X[cut:])
+            vr = [(r, v) for r, v in zip(train[cut:], p) if big is None or r["area"] in big]
+            if len(vr) < 10:
+                break
+            base = sum(error(r["pred"], r["real"]) for r, v in vr) / len(vr)
             for a in ALPHAS:
-                fixed = [r["pred"] * math.exp(a * v) for r, v in zip(val, p)]
-                if sum(error(c, r["real"]) for c, r in zip(fixed, val)) / len(val) > base + 1e-9:
+                fixed = [(r["pred"] * math.exp(a * v), r) for r, v in vr]
+                if sum(error(c, r["real"]) for c, r in fixed) / len(vr) > base + 1e-9:
                     continue
-                mae = sum(abs(c - r["real"]) for c, r in zip(fixed, val)) / len(val)
+                mae = sum(abs(c - r["real"]) for c, r in fixed) / len(vr)
                 if best is None or mae < best[0] - 1e-9:
                     best = (mae, l, a)
-        _, loss, alpha = best
+        if best is None:
+            alpha = 0.0
+        else:
+            _, loss, alpha = best
     return Shrunk(GradientBoostingRegressor(loss=loss, **MODEL_PARAMS).fit(X, y), alpha, loss)
+
+_mae = lambda e: round(sum(abs(v) for v in e) / len(e), 1)
+_rmse = lambda e: round(math.sqrt(sum(v * v for v in e) / len(e)), 1)
 
 def main():
     rows = [r for r in load() if r["pred"] > 0 and r["now"] > 0]
@@ -95,17 +120,21 @@ def main():
         start = min(r["base"] for r in test)
         train = [r for r in done if r["target"] <= start]
     corrected = lambda m, r: r["pred"] * math.exp(m.predict([features(r, done, areas)])[0])
-    final = None
+    final, big_all = None, set()
+    gated = lambda m, r, big: corrected(m, r) if r["area"] in big else r["pred"]
     if len(train) >= 150 and len(test) >= 60:
-        model = fit(train, done, areas)
+        big = gate(train)
+        model = fit(train, done, areas, big)
         raw = raw_fit(train, done, areas)  # 가드 없는 원 모델: 장소별·요일별 진단용
         for r in test:
-            r["mine"] = corrected(model, r)
+            r["mine"] = gated(model, r, big)
             r["raw"] = corrected(raw, r)
         seoul = mean([error(r["pred"], r["real"]) for r in test])
         mine = mean([error(r["mine"], r["real"]) for r in test])
-        rep["ml"] = {"ready": True, "seoul": seoul, "mine": mine, "train": len(train), "test": len(test)}
-        final = fit(done, done, areas)
+        rep["ml"] = {"ready": True, "seoul": seoul, "mine": mine, "train": len(train), "test": len(test),
+                      "gate_pop": GATE_POP, "gated_areas": sorted(big)}
+        big_all = gate(done)
+        final = fit(done, done, areas, big_all)
     rep["areas"] = []
     for a in areas:
         d = [r for r in done if r["area"] == a]
@@ -118,7 +147,7 @@ def main():
             "series": [{"time": f"{r['target']:%d일 %H시}", "real": r["real"], "seoul": r["pred"],
                         "mine": round(r["mine"]) if "mine" in r else None} for r in d[-24:]],
             "next": [{"time": f"{r['target']:%H:%M}", "seoul": round(r["pred"]),
-                      "mine": round(corrected(final, r))} for r in future] if final else []})
+                      "mine": round(gated(final, r, big_all))} for r in future] if final else []})
     import csv
     ok = rep["ml"]["ready"]
     ids = {id(r): "test" for r in test}
@@ -157,11 +186,28 @@ def main():
         h = json.loads(hist.read_text()) if hist.exists() else []
         h.append({"time": rep["updated"], "n": rep["n"], "train": len(train), "test": len(test),
                   "seoul_pct": rep["ml"]["seoul"], "mine_pct": rep["ml"]["mine"],
-                  "version": MODEL_VERSION, "loss": model.loss, "alpha": model.alpha, "mae_seoul": mae(ss), "mae_mine": mae(sm), "rmse_seoul": rmse(ss), "rmse_mine": rmse(sm)})
+                  "version": MODEL_VERSION, "loss": model.loss, "alpha": model.alpha, "gate": GATE_POP, "mae_seoul": mae(ss), "mae_mine": mae(sm), "rmse_seoul": rmse(ss), "rmse_mine": rmse(sm)})
         hist.write_text(json.dumps(h[-300:], ensure_ascii=False))
         first = BASE / "data" / "baseline.json"  # 처음 학습한 결과를 기준점으로 한 번만 저장
         if not first.exists():
             first.write_text(json.dumps({**h[-1], "params": MODEL_PARAMS}, ensure_ascii=False))
+    reg = register()  # 사전 등록 검증: 규칙 배포 이후 데이터만, 배포 이전 데이터로만 학습한 모델로 평가
+    pre = [r for r in done if r["target"] <= reg]
+    hold = [r for r in done if r["base"] >= reg]
+    rep["holdout"] = {"since": f"{reg:%Y-%m-%d %H:%M}", "rule": f"평균 인구 {GATE_POP:,}명 이상 장소만 보정", "n": len(hold), "ready": False}
+    if len(pre) >= 150 and len(hold) >= 30:
+        bigp = gate(pre)
+        hm = fit(pre, done, areas, bigp)
+        for r in hold:
+            r["gate"] = gated(hm, r, bigp)
+        def stat(rows):
+            es, eg = [r["pred"] - r["real"] for r in rows], [r["gate"] - r["real"] for r in rows]
+            return {"n": len(rows), "pct_s": mean([error(r["pred"], r["real"]) for r in rows]),
+                    "pct_g": mean([error(r["gate"], r["real"]) for r in rows]),
+                    "mae_s": _mae(es), "mae_g": _mae(eg), "rmse_s": _rmse(es), "rmse_g": _rmse(eg)}
+        bh = [r for r in hold if r["area"] in bigp]
+        rep["holdout"].update(ready=True, gated_areas=sorted(bigp), loss=hm.loss, alpha=hm.alpha,
+                              all=stat(hold), big_only=stat(bh) if bh else None)
     out = BASE / "data" / "report.json"
     out.with_suffix(".tmp").write_text(json.dumps(rep, ensure_ascii=False))
     out.with_suffix(".tmp").replace(out)
